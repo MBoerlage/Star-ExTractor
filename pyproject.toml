@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7", "pytest-qt>=4.2", "ruff>=0.4"]
+dev = ["pytest>=7", "pytest-qt>=4.2", "pytest-xdist>=3.5", "ruff>=0.4"]
 build = ["pyinstaller>=6.11"]  # packaging/build.ps1 (Inno Setup 6 is installed separately)
 
 [project.scripts]
@@ -34,7 +34,8 @@ starextractor = ["ui/icons/*.svg", "ui/about/*.jpg", "resources/*", "data/*", "r
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 qt_api = "pyside6"
-markers = ["realdata: needs the real sample frames in ..\\projects"]
+markers = ["realdata: needs the real sample frames in ..\\projects",
+           "timing: a wall-clock budget; skipped under xdist, run alone (tools/run_tests.py)"]
 
 [tool.ruff]
 line-length = 120

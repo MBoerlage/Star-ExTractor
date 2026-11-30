@@ -136,7 +136,8 @@ Python 3.11 or newer.
 ```
 pip install -e ".[dev]"
 ruff check .
-pytest -q
+python tools/run_tests.py               # the tests in parallel (about 4 min), then the speed budgets alone
+pytest -q                              # the same in one process (about 20 min)
 python -m starextractor.app            # run from source (--no-splash: without the splash)
 python tools/startup_bench.py          # start-up times: splash visible, window shown, ready (median of 5)
 ```

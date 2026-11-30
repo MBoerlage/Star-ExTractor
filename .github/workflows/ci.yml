@@ -27,4 +27,4 @@ jobs:
       - name: Notices up to date
         run: python tools/notices.py --check
       - name: Tests
-        run: python -m pytest -q
+        run: python tools/run_tests.py -n 4  # parallel, then the speed budgets alone (runners have 4 cores)
