@@ -4,6 +4,12 @@ Reading never decodes the whole file: the primary data unit is memory-mapped wit
 big-endian dtype and BZERO/BSCALE are applied per strip as float32. Trailing padding after the
 data unit (seen in BASS files) is ignored. Originals are never written; new files go through
 astropy (float32 2D stacks/masters, 1D spectra).
+
+Orientation (core/orientation.py) happens here and nowhere else: for a camera without a fixed dispersion axis whose
+axis is Y (chosen, or found by Auto), a raw frame is read transposed, so every later step sees the dispersion along
+X. The header then says so (XYSWAP = T, NAXIS1/NAXIS2 swapped). A raw frame of such a camera read as stored gets
+XYSWAP = F. Every file the app writes keeps the card, so a stack or master is never turned again whatever the setting
+says later. The ASI585MM never takes this path and its files never get the card.
 """
 from __future__ import annotations
 
@@ -18,6 +24,7 @@ BLOCK = 2880
 CARD = 80
 _COMMENTARY = {"HISTORY", "COMMENT", ""}
 _DTYPES = {8: ">u1", 16: ">i2", 32: ">i4", 64: ">i8", -32: ">f4", -64: ">f8"}
+ORIENT_KEY = "XYSWAP"  # T: the image was transposed on load (dispersion axis Y in the original frame)
 STRUCTURAL = {"SIMPLE", "BITPIX", "NAXIS", "NAXIS1", "NAXIS2", "NAXIS3", "EXTEND", "BZERO",
               "BSCALE", "BLANK", "END", "HISTORY", "COMMENT", ""}
 
@@ -89,9 +96,30 @@ class HeaderInfo:
     cards: dict[str, Any]
     history: list[str]
     data_offset: int
+    transposed: bool = False  # read as its transpose (see the module docstring)
 
 
-def read_header_info(path: str | os.PathLike) -> HeaderInfo:
+def orientation_for(cards: dict[str, Any]) -> bool | None:
+    """For a raw 2-D frame while the selected camera has no fixed axis: True = transpose (axis Y), False = as
+    stored. None = not this module's business: a file the app wrote (it has the card), not an image, a fixed-axis
+    camera selected, or a frame that names a fixed-axis camera (a 585 file opened with the 533 selected)."""
+    if cards.get(ORIENT_KEY) is not None or cards.get("NAXIS") != 2:
+        return None
+    from . import cameras
+
+    if cameras.current().fixed_dispersion_axis:
+        return None
+    named = cameras.match_instrume(cards.get("INSTRUME"))
+    if named is not None and named.fixed_dispersion_axis:
+        return None
+    return cameras.resolved_axis() == "y"
+
+
+def wants_transpose(cards: dict[str, Any]) -> bool:
+    return bool(orientation_for(cards))
+
+
+def read_header_info(path: str | os.PathLike, orient: bool = True) -> HeaderInfo:
     with open(path, "rb") as fh:
         raw = _read_header_bytes(fh)
     cards: dict[str, Any] = {}
@@ -108,7 +136,14 @@ def read_header_info(path: str | os.PathLike) -> HeaderInfo:
         elif key not in _COMMENTARY and key not in cards:
             cards[key] = parse_value(card)
         last = key
-    return HeaderInfo(cards, history, len(raw))
+    info = HeaderInfo(cards, history, len(raw))
+    turn = orientation_for(cards) if orient else None
+    if turn is not None:
+        cards[ORIENT_KEY] = turn
+        if turn:
+            cards["NAXIS1"], cards["NAXIS2"] = cards.get("NAXIS2"), cards.get("NAXIS1")
+            info.transposed = True
+    return info
 
 
 def read_header(path: str | os.PathLike) -> dict[str, Any]:
@@ -145,9 +180,11 @@ class Image:
         return self.strip(0, self.shape[0])
 
 
-def open_image(path: str | os.PathLike) -> Image:
+def open_image(path: str | os.PathLike, orient: bool = True) -> Image:
+    """The primary image as a memmap; transposed when the frame's dispersion axis is Y (`orient` False: as
+    stored)."""
     p = Path(path)
-    info = read_header_info(p)
+    info = read_header_info(p, orient)
     h = info.cards
     if h.get("NAXIS") != 2:
         raise FitsError(f"{p.name}: expected a 2-D image, NAXIS={h.get('NAXIS')}")
@@ -155,10 +192,14 @@ def open_image(path: str | os.PathLike) -> Image:
     if bitpix not in _DTYPES:
         raise FitsError(f"{p.name}: unsupported BITPIX {bitpix}")
     shape = (int(h["NAXIS2"]), int(h["NAXIS1"]))
+    if info.transposed:
+        shape = shape[::-1]  # the file's own layout; the header already describes the transposed image
     need = info.data_offset + shape[0] * shape[1] * abs(bitpix) // 8
     if p.stat().st_size < need:
         raise FitsError(f"{p.name}: file is shorter than its header says (truncated?)")
     raw = np.memmap(p, dtype=_DTYPES[bitpix], mode="r", offset=info.data_offset, shape=shape)
+    if info.transposed:
+        raw = raw.T  # a view: strips read columns of the file
     return Image(p, raw, float(h.get("BSCALE", 1) or 1), float(h.get("BZERO", 0) or 0), h)
 
 

@@ -1,7 +1,8 @@
 # Star ExTractor: the whole workflow
 
 Star ExTractor takes you from an observing plan to a calibrated spectrum ready for the AAVSO AVSpec database, for
-the Star'Ex LR slit spectrograph with a ZWO ASI585MM Pro camera. This guide walks through one night from start to
+the Star'Ex LR slit spectrograph with a ZWO ASI585MM Pro camera (the ASI533MM Pro is supported experimentally, see
+*Cameras*). This guide walks through one night from start to
 finish, then explains the tools around it. Installing, updating, a practice night without a telescope and what to
 expect from this version are at the end. The About window (click the logo at the top left) shows the version you
 are running.
@@ -33,7 +34,7 @@ Click any step to open it.
 - `Processed\<night>_<Target>__<Reference>\`: one folder per reduced pair (logbook, 1D spectra, exports).
 - `Published\<year>\…`: AVSpec files you promoted as final.
 
-You can change these later in **Settings › Data locations** (the gear at the top right, Ctrl+,). A missing drive is reported at start-up; nothing is
+You can change these later in **Settings › General › Data locations** (the gear at the top right, Ctrl+,). A missing drive is reported at start-up; nothing is
 written elsewhere.
 
 **Masters.** Before you stack, add calibration frames to the master library: **Acquisition › Pre Processing
@@ -374,6 +375,30 @@ publishes it. A target stack without a pair can be paired here with **Pick a ref
 
 ---
 
+## Cameras
+
+Star ExTractor knows two cameras. Choose yours in the **Equipment** tab of Settings (the gear at the top right).
+
+- **ZWO ASI585MM Pro**: verified, the camera every default was set on. Its long side is the dispersion, so the
+  spectrum always runs along X.
+- **ZWO ASI533MM Pro**: **experimental** until it has been checked on real 533 frames with a Star'Ex. Its sensor is
+  square (3008 × 3008, 3.76 µm pixels), so the expected dispersion is about 1.56 Å/px instead of 1.2. There is no
+  saved wavelength solution for it yet: Wavelength starts with the blind search for the Balmer lines, and the
+  solution you keep becomes its own.
+
+**Dispersion axis** (533 only). A square sensor gives no hint which way the spectrum runs. **Auto** looks for the long
+thin stripe on the first light Acquisition sees and remembers it; **Along X** and **Along Y** fix it. A frame whose
+spectrum runs along Y is turned on load, so every step sees it along X; your files are never changed. Settings ›
+Equipment shows what Auto found on the last frame: check it on your first night.
+
+**Gain and noise** for the signal-to-noise estimates come from the frame header first (SharpCap writes them), else
+from ZWO's published table for the camera chosen. Each camera keeps its own geometry and wavelength solution, so
+switching never overwrites the other; switching restarts the open session. When a frame names another camera than
+the setting, Select says so and lets you switch or keep the setting.
+
+**Using a 533?** Tell us how it went in the **User Feedback** tab: a stack, one raw frame and, if you have
+one, a lamp frame help most.
+
 ## Night mode
 
 The moon switch in the top row (or Ctrl+Shift+N) turns on a red-filter safe palette: dark and warm, without green
@@ -400,14 +425,14 @@ screen is dimmed in night mode.
 
 - Your **data root**: Stacks, Masters, Processed and Published (see *Before your first night*).
 - `%APPDATA%\StarExtractor\`: settings (including the planned pairs and your planning location), the instrument
-  profile, saved responses, the VSX and SIMBAD caches and `error.log`.
+  profiles (one per camera), saved responses, the VSX and SIMBAD caches and `error.log`.
 - Nothing is written into the program folder.
 
 ## Internet and privacy
 
 Star ExTractor works offline. It goes online only when you click: **Check with SIMBAD** (Plan, Acquisition),
-**Check VSX name** (Export), geocoding the site (Export), **Use my location** (Plan) and **Send** in Help › User
-Feedback. Your planning location is never written into a data file, a FITS header, an export or the observing plan.
+**Check VSX name** (Export), geocoding the site (Export), **Use my location** (Plan), **Send** in Help › User
+Feedback and **Check for updates** (Settings › General › Updates; also once a week when you turn that on). Your planning location is never written into a data file, a FITS header, an export or the observing plan.
 
 ## User Feedback
 
@@ -453,7 +478,24 @@ info**, check the file name, then **Run anyway**. A portable zip is there too: u
 `StarExtractor.exe`.
 
 To **update**, run the newer installer over the old one: your settings, master library and data stay. To
-**uninstall**, use *Settings → Apps* in Windows; your data root is never removed.
+**uninstall**, use *Settings → Apps* in Windows; your data root is never removed. To learn whether there is a newer
+version, see **Updates** below.
+
+## Updates
+
+**Settings › General › Updates** (at the bottom of the tab) shows your version and can ask GitHub whether a newer release exists. It only tells you: the
+app never downloads or installs anything.
+
+- **Check for updates** asks once, when you press it. **Check automatically once a week** is off unless you turn it
+  on; then the app asks at most once a week, a few seconds after it starts, and says nothing when it can't reach
+  GitHub. When it finds a newer version, a quiet **Update available** chip appears in the top row; click it to see
+  what's new.
+- **What GitHub sees:** your IP address, as with any web request. Nothing else is sent: no version number, no name,
+  no computer details.
+- **Remind me later** hides the chip for 7 days; **Skip this version** hides it for that version (a newer one shows
+  again). Check for updates always tells you the truth, and offers **Stop skipping this version** when it applies.
+- **To install an update,** press **Open download page**, download `StarExtractor-Setup-<version>.exe` from the
+  releases page and run it over your current version. Your settings, master library and data stay.
 
 ## Trying it without a telescope
 
@@ -468,7 +510,8 @@ with Reduce and Export as described below.
 
 ## What to expect in this version
 
-Star ExTractor supports one instrument (the Star'Ex LR with a ZWO ASI585MM Pro) on Windows. *Run all* (every Reduce
+Star ExTractor supports one spectrograph (the Star'Ex LR) with a ZWO ASI585MM Pro on Windows; the ASI533MM Pro
+works but is experimental (see *Cameras*). *Run all* (every Reduce
 step in one go) is hidden for now: run the steps one by one. Uploading to AVSpec is done by you on the AAVSO website.
 
 Found a problem, or have an idea? Send it from the **User Feedback** tab in this Help window; tick **Attach the

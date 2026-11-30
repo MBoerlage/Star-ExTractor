@@ -49,6 +49,7 @@ LAZY_SCREENS = {"files": ("files", "FilesScreen"), "geometry": ("geometry", "Geo
 
 
 TABS = ("plan", "acquisition", "reduce", "export", "library")
+AUTO_UPDATE_DELAY_MS = 5000  # the weekly update check waits this long after the first paint (idle, never at start-up)
 SHOW_RUN_ALL = "show_run_all"  # settings ui.show_run_all: the Run all button and shortcuts (hidden for now)
 TAB_TITLES = {"plan": "Plan", "acquisition": "Acquisition", "reduce": "Reduce", "export": "Export",
               "library": "Library"}
@@ -96,6 +97,8 @@ class MainWindow(QMainWindow):
         self._built: dict[str, StepScreen] = {}  # real screens that replaced their stubs
         self.current = 0
         self._run_queue: list[str] = []
+        self.update_checker: Any = None  # ui/updates.UpdateChecker of the weekly check (at most one per run)
+        self.update_release: Any = None  # what it (or a manual check in Settings) found
         self._checks_timer = QTimer(self)
         self._checks_timer.setSingleShot(True)
         self._checks_timer.setInterval(150)
@@ -171,6 +174,41 @@ class MainWindow(QMainWindow):
         screen. The rail is painted on every page; on another page the screens are built when first opened."""
         self.rail.painted.disconnect(self._after_first_paint)
         QTimer.singleShot(0, self._build_first_screen)
+        QTimer.singleShot(AUTO_UPDATE_DELAY_MS, self._auto_update_check)
+
+    # ---- the weekly update check (only with Settings › Updates › Check automatically on) --------------------------
+    def _auto_update_check(self) -> bool:
+        """Once per run, when the window is on screen and a week has passed since the last check: a request on the
+        update worker thread. Failures are silent; a newer version shows the Update available chip."""
+        from starextractor.core import updates as up
+
+        if self.update_checker is not None or not self.isVisible() or not up.auto_due(self.settings, up.utcnow()):
+            return False
+        from .updates import UpdateChecker
+
+        up.record_check(self.settings, up.utcnow())
+        self.update_checker = UpdateChecker()
+        self.update_checker.done.connect(self._on_auto_update)
+        return self.update_checker.start()
+
+    def _on_auto_update(self, release: object) -> None:
+        self.update_release = release
+        self._refresh_update_chip()
+
+    def _refresh_update_chip(self) -> None:
+        from starextractor.core import updates as up
+
+        from .updates import current_version
+
+        rel = self.update_release
+        if not isinstance(rel, (up.Release, up.FetchError)):
+            self.update_chip.hide()
+            return
+        r = up.evaluate_with(self.settings, current_version(), rel, up.utcnow(), manual=False)
+        if r.shows_indicator:
+            self.update_chip.setToolTip(f"{r.text} Open Settings › General › Updates to see what's new.")
+            self.update_chip.setAccessibleDescription(self.update_chip.toolTip())
+        self.update_chip.setVisible(r.shows_indicator)
 
     def _build_first_screen(self) -> None:
         if self._tab != "reduce":
@@ -353,6 +391,14 @@ class MainWindow(QMainWindow):
         self.session_menu.aboutToShow.connect(self._fill_session_menu)
         self.session_chip.setMenu(self.session_menu)
         lay.addWidget(self.session_chip)
+        self.update_chip = QToolButton()  # the automatic update check's quiet indicator (hidden until it finds one)
+        self.update_chip.setObjectName("sessionChip")
+        self.update_chip.setText("Update available")
+        self.update_chip.setFocusPolicy(Qt.FocusPolicy.TabFocus)  # reachable with Tab, never takes the focus itself
+        self.update_chip.setAccessibleName("Update available")
+        self.update_chip.clicked.connect(lambda: self.open_settings(section="updates"))
+        self.update_chip.hide()
+        lay.addWidget(self.update_chip)
         self.help_btn = QToolButton()
         self.help_btn.setObjectName("helpBtn")
         self.help_btn.setText("Help me")
@@ -538,6 +584,7 @@ class MainWindow(QMainWindow):
             return
         self._remember(folder)
         self._attach_session(session)
+        self.check_session_camera(session)
 
     def _remember(self, folder: Path) -> None:
         self.settings.add_recent(folder)
@@ -1098,19 +1145,85 @@ class MainWindow(QMainWindow):
         if theme.is_dark_room():
             theme.set_dark_title_bar(self, True)  # best effort; Windows draws it dark grey, never red
 
-    def open_settings(self) -> bool:
+    def open_settings(self, section: str = "") -> bool:
+        from starextractor.core import cameras
+
         from .settings_dialog import SettingsDialog
 
         before = (self.settings.masters_dir(), dict(self.settings["tolerances"] or {}))
-        dlg = SettingsDialog(self.settings, self)
-        if not dlg.exec():
+        camera_before = cameras.current_id(self.settings)
+        dlg = SettingsDialog(self.settings, self, section=section)
+        self.last_settings_dialog = dlg
+        accepted = dlg.exec()
+        found = dlg.updates.result
+        if found is not None and found.release is not None:  # a manual check there is newer news than ours
+            self.update_release = found.release
+        self._refresh_update_chip()  # Remind me later / Skip this version hide it
+        if not accepted:
             return False
+        if cameras.current_id(self.settings) != camera_before:
+            self.camera_switched(camera_before)
         if self.settings.masters_dir() != before[0]:
             self._library = None
             self.session.log(f"Master library: {self.settings.masters_dir()}")
         if (self.settings.masters_dir(), self.settings["tolerances"]) != before:
             self.library_changed.emit()
         return True
+
+    def camera_switched(self, old_id: str) -> None:
+        """Settings › Equipment changed the camera (confirmed there): the open session restarts empty, so a
+        half-finished reduction never changes camera; the profile of the new camera is read from its own file."""
+        from starextractor.core import cameras
+
+        new = cameras.current(self.settings)
+        self.session.save()
+        self._profile = None
+        self._attach_session(Session(None))
+        self.session.log(f"Camera: {cameras.get(old_id).short_name} → {new.short_name} "
+                         f"(instrument file {new.profile_file}); the open session was restarted")
+
+    def check_session_camera(self, session: Session) -> None:
+        """A session made with another camera than the setting: a plain notice that offers to switch."""
+        from starextractor.core import cameras
+
+        cur = cameras.current(self.settings)
+        if session.folder is None or session.camera_id == cur.id:
+            return
+        made = cameras.get(session.camera_id)
+        text = (f"This pair was reduced with the {made.display_name}, but the camera setting is "
+                f"{cur.short_name}. Gain and wavelength estimates may be off.")
+        session.log(text)
+        if self.ask_camera_switch(text, made, cur):
+            self.use_camera(made.id, restart=False)
+
+    def ask_camera_switch(self, text: str, made: Any, cur: Any) -> bool:
+        """True: switch to `made`. Headless (tests, start-up before the window shows): never switches."""
+        if not self.isVisible() or getattr(self, "_quiet_errors", False):
+            return False
+        box = QMessageBox(QMessageBox.Icon.Information, APP_NAME, text, QMessageBox.StandardButton.NoButton, self)
+        use = box.addButton(f"Use {made.short_name}", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(f"Keep {cur.short_name}", QMessageBox.ButtonRole.RejectRole)
+        self.last_camera_box = box
+        box.exec()
+        return box.clickedButton() is use
+
+    def use_camera(self, camera_id: str, restart: bool = True) -> None:
+        """Set the camera (a choice the user made in a notice). `restart` False keeps the session: it was made
+        with this camera."""
+        from starextractor.core import cameras
+
+        old = cameras.current_id(self.settings)
+        cam = dict(self.settings["camera"] or {})
+        cam["id"] = cameras.get(camera_id).id
+        self.settings["camera"] = cam
+        self.settings.save()
+        if restart:
+            self.camera_switched(old)
+        else:
+            self._profile = None
+            self.session.log(f"Camera: {cameras.get(old).short_name} → {cameras.get(camera_id).short_name}")
+            for screen in self._built.values():
+                screen.load_session()  # type: ignore[attr-defined]
 
     def set_masters_dir(self, folder: str) -> None:
         """The one Masters location (Settings › Data locations, and Acquisition > Pre Processing settings). The

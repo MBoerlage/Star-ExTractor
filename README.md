@@ -1,6 +1,6 @@
 # Star ExTractor
 
-**Version 0.3**. Windows 10/11 (64-bit). No Python needed.
+**Version 0.4**. Windows 10/11 (64-bit). No Python needed.
 
 Star ExTractor turns the frames from a **Star'Ex LR** slit spectrograph into a calibrated, response-corrected 1D
 spectrum, ready to upload to the **AAVSO Spectroscopy Database (AVSpec)**. It plans the night, watches your subs
@@ -34,24 +34,27 @@ More screenshots, with a line on each, in [`screenshots/latest/INDEX.md`](screen
 
 ## Supported hardware
 
-One instrument, on purpose: the **Star'Ex LR** slit spectrograph with a **ZWO ASI585MM Pro** camera. Frames from
-SharpCap and N.I.N.A. (FITS, 16 bit) are read directly. Other set-ups are not supported in this version.
+One spectrograph, on purpose: the **Star'Ex LR** slit spectrograph with a **ZWO ASI585MM Pro** camera. The **ZWO
+ASI533MM Pro** is supported experimentally (the Equipment tab in Settings; not yet verified on real 533 frames, see
+`docs/CAMERA_ASI533MM.md`). Frames from SharpCap and N.I.N.A. (FITS, 16 bit) are read directly. Other set-ups are
+not supported in this version.
 
 ## Download and install
 
 1. Open the [latest release](https://github.com/MBoerlage/Star-ExTractor/releases/latest) and download
-   `StarExtractor-Setup-0.3.2.exe`. A portable zip (`StarExtractor-0.3.2-portable.zip`) is there too, for running
+   `StarExtractor-Setup-0.4.0.exe`. A portable zip (`StarExtractor-0.4.0-portable.zip`) is there too, for running
    without installing; `SHA256SUMS.txt` lists the checksums of both.
 2. Run the installer. It installs for your user account only, so no administrator rights are needed (an
    administrator can choose "install for all users" on the first page).
 3. Windows may show **"Windows protected your PC"** (Microsoft Defender SmartScreen), because the program is not
-   code-signed. Click **More info**, check that the file is *StarExtractor-Setup-0.3.2.exe*, then **Run anyway**.
+   code-signed. Click **More info**, check that the file is *StarExtractor-Setup-0.4.0.exe*, then **Run anyway**.
 4. Pick a folder, optionally tick *Create a desktop shortcut*, and finish. Start it from the Start menu
    (*Star ExTractor*). At the first start it asks where to keep your data (the *data root*).
 
 Portable zip: unzip anywhere and run `StarExtractor.exe` (SmartScreen may ask the same way).
 
-**Update:** run the new installer over the old one; your settings and data stay. **Uninstall** from *Settings →
+**Update:** run the new installer over the old one; your settings and data stay. *Settings › General › Updates* can check
+on request (or once a week, if you turn that on) whether a newer release exists; it never downloads anything. **Uninstall** from *Settings →
 Apps*. The uninstaller asks whether to remove your settings as well; your data root (Stacks, Masters, Processed,
 Published) is never touched.
 
@@ -89,7 +92,8 @@ reduces a small built-in example without opening a window and prints `self-test 
 ## Privacy and network
 
 * The app goes online **only when you click**: a SIMBAD/Sesame name lookup, one VSX lookup in Export, and *Use my
-  location* in Plan (an approximate position from your internet address). Everything else works offline. Nothing
+  location* in Plan (an approximate position from your internet address), and *Check for updates* (Settings ›
+General › Updates; once a week only if you turn that on: `docs/UPDATES.md`). Everything else works offline. Nothing
   runs in the background against any server, and nothing is ever uploaded for you.
 * Your observer code, site and equipment stay in your settings and go only into the files you export.
 * The planning location (Plan › Observing conditions) stays in your settings and is never written to a data file or
@@ -97,7 +101,7 @@ reduces a small built-in example without opening a window and prints `self-test 
 
 ## Where your data lives
 
-* Your **data root** (chosen at the first start, e.g. `D:\StarExtractorData`; Settings › Data locations):
+* Your **data root** (chosen at the first start, e.g. `D:\StarExtractorData`; Settings › General › Data locations):
   `Stacks\<night>\` (stacks and the night's sets file), `Masters\<camera>\<year>\` (calibration masters),
   `Processed\<night>_<Target>__<Ref>\` (one folder per pair: `logbook.json`, the 1D spectra, `export\`, and
   `work\`, which you may delete to save space) and `Published\<year>\<night>_<Target>_v<N>\` (the AVSpec files you
@@ -113,12 +117,12 @@ reduces a small built-in example without opening a window and prints `self-test 
 * **Start fresh**: close the app and rename `%APPDATA%\StarExtractor`; it is recreated with defaults (your data root
   is not touched).
 * **The taskbar shows an old icon** after an update: Windows caches icons; it refreshes after signing out.
-* **Splash screen**: turn it off in Settings › Start-up › *Show splash screen*, or for one start with
+* **Splash screen**: turn it off in Settings › General › Start-up › *Show splash screen*, or for one start with
   `StarExtractor.exe --no-splash`.
 
 ## Known limitations
 
-* Windows only, and one instrument (Star'Ex LR + ASI585MM Pro).
+* Windows only, and one spectrograph (Star'Ex LR) with the ASI585MM Pro; the ASI533MM Pro is experimental.
 * The installer is not code-signed, so SmartScreen asks once (see above).
 * *Run all* (all Reduce steps in one go) is hidden for now; run the steps one by one.
 * Uploading to AVSpec is done by you on the AAVSO website.

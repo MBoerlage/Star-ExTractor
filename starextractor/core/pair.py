@@ -66,6 +66,8 @@ class StackInfo:
     masters: dict[str, tuple[str, str]] = field(default_factory=dict)  # kind → (path in Masters, sha256)
     raw_dir: str = ""
     read_ms: float = 0.0
+    instrume: str = ""  # the camera the header names (Select's camera notice, core/cameras.py)
+    xyswap: bool = False  # made from frames read transposed (core/fitsio.py ORIENT_KEY)
 
     @property
     def ok(self) -> bool:
@@ -123,6 +125,8 @@ def read_stack(path: str | os.PathLike, project: Path | None = None) -> StackInf
         info.error = f"{p.name} is not a 2D image"
         return info
     info.size = f.size
+    info.instrume = str(h.get("INSTRUME") or "").strip()
+    info.xyswap = bool(h.get("XYSWAP"))
     entry = sets_entry(p, [p.parent] + ([project] if project is not None else []))
     if str(h.get("SXNAME") or "").strip():
         info.name, info.name_src = str(h["SXNAME"]).strip(), "file header"
@@ -426,6 +430,12 @@ def load_pair(session: Session, infos: dict[str, StackInfo], names: dict[str, st
             side["simbad"] = {"found": True, "query": entry["name"], "main_id": entry["name"],
                               "sp_type": entry["sp_type"], "ra": entry["ra"], "dec": entry["dec"]}
         session.calibration[role]["resolved"] = list((acq_cal_files or {}).get(role) or [])
+        if info.xyswap:  # recorded only when turned, so a 585 session is as before
+            side["orientation"] = "transposed"
+            log.append(f"Select: {IMAGE_OF[role]} stack: dispersion along Y on the sensor, frames transposed on "
+                       "load (XYSWAP); originals unchanged")
+        else:
+            side.pop("orientation", None)
     files = dict(session.params.get("files") or {})
     files["pairs"] = [pair]
     session.params["files"] = files

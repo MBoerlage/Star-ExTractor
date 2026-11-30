@@ -142,11 +142,15 @@ class AboutDialog(QDialog):
             lay.addWidget(self.roll)
         from starextractor import version
 
-        self.version = QLabel(f"Version {version()}")  # for bug reports: the one place it shows after start-up
+        self.version = QLabel(f"Version {version()}")  # for bug reports (also in Settings › Updates)
         self.version.setObjectName("aboutVersion")
         self.version.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         self.version.setStyleSheet(f"color: {theme.MUTED}; background: transparent; padding-top: 8px;")
         lay.addWidget(self.version)
+        self.updates_hint = QLabel("To check for a newer version, open Settings › General › Updates.")  # no request
+        self.updates_hint.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self.updates_hint.setStyleSheet(f"color: {theme.MUTED}; background: transparent; padding-top: 2px;")
+        lay.addWidget(self.updates_hint)
         self.setFixedWidth(WIDTH)
 
     @staticmethod

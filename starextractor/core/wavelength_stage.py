@@ -50,10 +50,12 @@ def params_of(session: Session, profile: InstrumentProfile) -> dict[str, Any]:
     so saving tonight's solution to the profile afterwards does not make this step stale."""
     p = {**DEFAULTS, **session.params["wavelength"]}
     p["centre"] = centre_method()
-    disp = profile.dispersion
+    disp = profile.dispersion or {}
     if not p.get("saved"):
-        p["saved"] = list(disp["coeffs_nm"])
-    if not p.get("saved_source"):  # where the prior came from (pair, date), shown with its check
+        p["saved"] = list(disp.get("coeffs_nm") or [])  # [] = this camera has no saved solution yet
+    if not p["saved"]:
+        p["saved_source"] = "none yet (blind Balmer search)"
+    elif not p.get("saved_source"):  # where the prior came from (pair, date), shown with its check
         same = [round(c, 12) for c in p["saved"]] == [round(c, 12) for c in disp.get("coeffs_nm", [])]
         src = str(disp.get("source", "")).split(",")[0].strip()
         p["saved_source"] = (f"{src}, saved {disp.get('date', '?')}" if same and src else
@@ -222,7 +224,8 @@ def calibrate_profile(profile_ref: np.ndarray, p: dict[str, Any]) -> Calibration
 
 def _calibrate_profile(profile_ref: np.ndarray, p: dict[str, Any]) -> Calibration:
     fixed = Solution(list(p["fixed"])) if p.get("fixed") else None
-    return calibrate(profile_ref, Solution(list(p["saved"])), p["mode"], p["lines"], p["order"],
+    saved = Solution(list(p["saved"])) if p.get("saved") else None  # None: no saved solution for this camera
+    return calibrate(profile_ref, saved, p["mode"], p["lines"], p["order"],
                      {k: float(v) for k, v in p["manual"].items()}, False, bool(p["allow_exact"]), fixed,
                      centre=str(p.get("centre") or CENTRE_DEFAULT), nofit=list(p.get("nofit") or []),
                      mode_user=bool(p.get("mode_user")), prior_source=str(p.get("saved_source") or ""))

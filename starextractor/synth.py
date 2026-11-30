@@ -583,6 +583,110 @@ def wave_case(shift: float = 13.5, scale: float = 0.0, quad: float = 0.0, v_kms:
                     {"shift": shift, "scale": scale, "quad": quad, "v": v_kms, "x0": x0})
 
 
+# ---- ZWO ASI533MM Pro (square sensor, 14-bit ×4), N.I.N.A.-style headers ------------------------------------------
+# The ASI585 generators above are unchanged. A 533 frame is 3008 × 3008, every value a multiple of 4, background
+# 784 ADU (the real sample lights), Star'Ex LR at 3.76 µm pixels: 1.56 Å/px (1.2 Å/px × 3.76 / 2.9).
+W533 = 3008
+DISP_533 = 1.56  # Å/px
+LAM0_533 = 3800.0  # Å at column 0 (blue on the left once oriented)
+
+
+@dataclass(frozen=True)
+class Cfg533:
+    row: float = 1772.0  # spectrum row (along X) or column (along Y), as in the real sample lights
+    peak: float = 3000.0  # continuum peak, ADU above the background (16-bit stored)
+    background: float = 784.0
+    read_noise: float = 6.2  # ADU, 16-bit stored (the sample biases at gain 100)
+    fwhm: float = 6.0
+    tilt_deg: float = 0.0
+    size: int = W533
+    exptime: float = 8.0
+    gain: int = 200
+    hot: int = 0  # number of hot pixels
+    star: tuple[int, int, float] | None = None  # (row, col, peak): a bright star off the slit
+    gradient: float = 0.0  # ADU across the frame (left to right in the stored frame)
+
+
+def balmer_533(x: np.ndarray, peak: float) -> np.ndarray:
+    """An A-star-like continuum along X at 1.56 Å/px with the Balmer lines in absorption."""
+    lam = LAM0_533 + DISP_533 * x
+    env = np.exp(-0.5 * ((lam - 5200.0) / 1600.0) ** 2)
+    flux = peak * (0.15 + 0.85 * env)
+    for la in BALMER_A.values():
+        flux = flux * (1 - 0.55 * np.exp(-0.5 * ((lam - la) / 9.0) ** 2))
+    return flux
+
+
+def make_533(c: Cfg533 = Cfg533(), axis: str = "x", seed: int = 0) -> np.ndarray:
+    """A raw 533 light as uint16 (values ×4): spectrum along X, or along Y (the same frame transposed)."""
+    rng = np.random.default_rng(seed)
+    n = c.size
+    img = np.full((n, n), c.background, np.float32)
+    if c.gradient:
+        img += np.linspace(0.0, c.gradient, n, dtype=np.float32)[None, :]
+    img += _noise(rng, (n, n), c.read_noise)
+    x = np.arange(n, dtype=np.float64)
+    flux = balmer_533(x, c.peak).astype(np.float32)
+    rows = c.row + (x - n / 2) * math.tan(math.radians(c.tilt_deg))
+    sig = c.fwhm / 2.355
+    y0, y1 = max(0, int(rows.min() - 8 * sig)), min(n, int(rows.max() + 8 * sig) + 1)
+    yy = np.arange(y0, y1, dtype=np.float32)[:, None]
+    img[y0:y1] += flux[None, :] * np.exp(-0.5 * ((yy - rows[None, :].astype(np.float32)) / sig) ** 2)
+    if c.star is not None:
+        r, col, pk = c.star
+        ys, xs = np.mgrid[max(0, r - 20):r + 21, max(0, col - 20):col + 21]
+        img[ys, xs] += pk * np.exp(-0.5 * ((ys - r) ** 2 + (xs - col) ** 2) / 3.0 ** 2)
+    if c.hot:
+        idx = rng.choice(n * n, size=c.hot, replace=False)
+        img.reshape(-1)[idx] = 65532.0
+    if axis == "y":
+        img = np.ascontiguousarray(img.T)
+    return (np.clip(np.rint(img / 4.0), 0, 16383) * 4).astype(np.uint16)
+
+
+def header_533(kind: str = "LIGHT", c: Cfg533 = Cfg533(), start: datetime | None = None,
+               obj: str = "Snapshot") -> fits.Header:
+    """N.I.N.A. keys as in the real 533 samples (no EGAINSAV, no RDNOISE; no site position)."""
+    start = start or datetime(2025, 4, 27, 5, 6, 36)
+    h = fits.Header()
+    for k, v in (
+        ("IMAGETYP", kind), ("EXPOSURE", c.exptime), ("EXPTIME", c.exptime),
+        ("DATE-OBS", start.isoformat(timespec="milliseconds")), ("XBINNING", 1), ("YBINNING", 1),
+        ("GAIN", c.gain), ("OFFSET", 20), ("EGAIN", 0.318 if c.gain == 200 else 1.0056), ("XPIXSZ", 3.76),
+        ("YPIXSZ", 3.76), ("INSTRUME", "ZWO ASI533MM Pro"), ("SET-TEMP", -10.0), ("CCD-TEMP", -10.0),
+        ("READOUTM", "Normal"), ("CAMERAID", "ZWO ASI533MM Pro"), ("USBLIMIT", 40), ("ROWORDER", "TOP-DOWN"),
+        ("SWCREATE", "N.I.N.A. synthetic"),
+    ):
+        h[k] = v
+    if kind == "LIGHT":
+        h["OBJECT"] = obj
+    return h
+
+
+def write_533_set(out: Path, axis: str = "x", n_light: int = 3, n_cal: int = 3,
+                  c: Cfg533 = Cfg533()) -> dict[str, list[Path]]:
+    """Lights, darks and biases of a 533 night (lights gain 200, calibration gain 100, as in the samples)."""
+    written: dict[str, list[Path]] = {"lights": [], "darks": [], "bias": []}
+    t0 = datetime(2025, 4, 27, 5, 6, 36)
+    for i in range(n_light):
+        start = t0 + timedelta(seconds=9 * i)
+        p = out / "lights" / f"{start:%Y-%m-%d_%H-%M-%S}_CV_-10.00_{c.exptime:.2f}s_{i:04d}.fits"
+        write_frame(p, make_533(replace(c, row=c.row + i), axis, seed=10 + i), header_533("LIGHT", c, start))
+        written["lights"].append(p)
+    cal = replace(c, gain=100, peak=0.0)
+    rng = np.random.default_rng(5)
+    for i in range(n_cal):
+        start = datetime(2025, 7, 7, 1, 9, 55) + timedelta(seconds=21 * i)
+        for kind, folder, t in (("DARK", "darks", 20.0), ("BIAS", "bias", 0.001)):
+            n = c.size
+            img = np.full((n, n), 796.0, np.float32) + _noise(rng, (n, n), c.read_noise)
+            data = (np.clip(np.rint(img / 4.0), 0, 16383) * 4).astype(np.uint16)
+            p = out / folder / f"{start:%Y-%m-%d_%H-%M-%S}__-10.00_{t:.2f}s_{i:04d}.fits"
+            write_frame(p, data, header_533(kind, replace(cal, exptime=t), start))
+            written[folder].append(p)
+    return written
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("out", type=Path)

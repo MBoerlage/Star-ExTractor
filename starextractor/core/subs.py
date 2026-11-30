@@ -138,7 +138,11 @@ def rows_margin(rows: Rows) -> tuple[int, int]:
 
 def detect_rows(path: str | Path, tilt_deg: float | None = None, mode: str = "auto") -> Rows:
     """Full-frame read once: tilt (unless a saved one is given), then the Extract stage's auto-placement on
-    the straightened strip."""
+    the straightened strip. A camera with no fixed dispersion axis set to Auto first finds the axis on this light
+    (core/orientation.py); the frame is then read the right way round."""
+    from .orientation import check_light
+
+    check_light(path)  # no-op for the ASI585MM (fixed axis) and for a chosen axis
     img = open_image(path)
     full = img.read()
     t = detect_tilt(full)

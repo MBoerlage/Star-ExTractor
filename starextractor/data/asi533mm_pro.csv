@@ -1,0 +1,26 @@
+# ZWO ASI533MM Pro: gain slider -> e-/ADU for 16-bit FITS pixels (ZWO 14-bit value / 4), read noise, full well.
+# Source "published": the gain chart (FW, EGAIN, DR, read noise vs gain) in ZWO's ASI533MM/MC Pro manual, 2024-06
+# edition, listed on https://www.zwoastro.com/guides-and-manuals/ (PDF fetched 2026-11-27). The values are read
+# off the chart by eye (no table is printed): about +-5 % (+-0.05 e- for read noise), see docs/CAMERA_ASI533MM.md.
+# Source "derived": EGAIN above gain 300 is too small to read on the chart; it is 0.99 x 10^(-(gain-100)/200)
+# (ZWO gain unit 0.1 dB), which matches every readable chart point within 3 %.
+# The chart marks HCG = 100: read noise drops from 3.15 to 1.50 e- at gain 100. Row 99 is the low-conversion-gain
+# value plotted at the switch; never interpolate across it. Frame headers (EGAINSAV, RDNOISE) take precedence.
+# Cross-check, "measured" by the camera driver: N.I.N.A. EGAIN in the sample frames is 1.0056 e-/ADU at gain 100
+# and 0.318 at gain 200 (chart 0.99 and 0.32).
+# Not yet measured with Star ExTractor's own photon transfer (needs flat pairs: docs/CAMERA_ASI533MM.md).
+gain,e_per_adu_16bit,read_noise_e,full_well_e
+# published (chart): gain 0, 50, 99 (low conversion gain)
+0,0.765,3.82,50000
+50,0.4375,3.56,28000
+99,0.2475,3.15,16000
+# published (chart): gain 100 to 300 (high conversion gain)
+100,0.2475,1.50,16000
+150,0.1425,1.42,9500
+200,0.08,1.30,5300
+250,0.045,1.24,3000
+300,0.025,1.18,1700
+# e-/ADU derived (0.1 dB law), read noise and full well published (chart)
+350,0.0139,1.13,950
+400,0.0078,1.09,550
+450,0.0044,1.05,320

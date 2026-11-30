@@ -25,7 +25,7 @@ from .wavelength import BALMER, Solution, continuum
 EXTRA_BALMER: dict[str, float] = {"Hζ": 3889.049, "Hη": 3835.384}
 REQUIRED = ("Hα", "Hβ", "Hγ", "Hδ", "Hε")
 MIN_LINES = 3
-DISP_RANGE = (1.0, 1.4)  # Å/px, Star'Ex LR on an ASI585MM (1.2 Å/px) with margin
+DISP_RANGE = (1.0, 1.4)  # Å/px, Star'Ex LR on an ASI585MM (1.2 Å/px) with margin (cameras.ASI585MM_PRO)
 TOL_COARSE = 22.0  # px: a linear hypothesis vs. the true (slightly curved) solution
 TOL_FINE = 6.0  # px after the least-squares refinement
 PRIOR_TOL = 25.0  # px: a saved solution must put 2/3 of the lines this close to a dip
@@ -178,9 +178,14 @@ def _prune(h: Hypothesis, lines: dict[str, float]) -> Hypothesis:
                       sum(1 for k in matched if k in REQUIRED))
 
 
-def search(profile: np.ndarray, disp_range: tuple[float, float] = DISP_RANGE, extra: bool = True,
+def search(profile: np.ndarray, disp_range: tuple[float, float] | None = None, extra: bool = True,
            n_seed: int = 30) -> SearchResult:
-    """The Balmer pattern in `profile` from scratch (no saved solution)."""
+    """The Balmer pattern in `profile` from scratch (no saved solution). `disp_range` (Å/px) defaults to the
+    selected camera's (core/cameras.py; the ASI585MM Pro's is DISP_RANGE)."""
+    if disp_range is None:
+        from . import cameras
+
+        disp_range = cameras.current().disp_range_a_px
     n = len(profile)
     dips = [d for d in find_dips(profile) if d.width >= LINE_WIDTH]
     lines = _lines(extra)

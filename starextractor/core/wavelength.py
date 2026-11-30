@@ -400,36 +400,52 @@ def monotonic(sol: Solution, n: int) -> bool:
     return bool(np.all(np.diff(np.asarray(sol.angstrom(np.linspace(0.0, n - 1.0, 256)))) > 0))
 
 
-def calibrate(profile: np.ndarray, saved: Solution, mode: str = "refine", lines: list[str] | None = None,
+def calibrate(profile: np.ndarray, saved: Solution | None, mode: str = "refine", lines: list[str] | None = None,
               order: int | None = None, manual: dict[str, float] | None = None, emission: bool = False,
               allow_exact: bool = False, fixed: Solution | None = None, *, centre: str = "auto",
-              nofit: list[str] | tuple[str, ...] = (), mode_user: bool = True, prior_source: str = "") -> Calibration:
+              nofit: list[str] | tuple[str, ...] = (), mode_user: bool = True, prior_source: str = "",
+              disp_range: tuple[float, float] | None = None) -> Calibration:
     """The reference star's dispersion solution.
 
     Line positions come from a blind Balmer pattern search (core/balmer_search.py); the saved solution is only a
     prior, used when `validate_prior` says it fits this night. refine: the saved shape moved by the median line
     shift; free: fitted from the line centres; fixed: pasted coefficients used as they are. With mode_user False
     (nobody chose), refine turns into free when the prior does not fit or the free fit is much better.
-    A solution whose RMS is above QUALITY_RMS_A (or 0.25 × FWHM), or that is not monotonic, has status "failed"."""
+    A solution whose RMS is above QUALITY_RMS_A (or 0.25 × FWHM), or that is not monotonic, has status "failed".
+    `saved` None: the camera has no saved solution yet (core/cameras.py, no seed); the blind search alone places
+    the lines and `disp_range` (default: the selected camera's) bounds it."""
     from . import balmer_search as bs
 
-    if emission:
+    if disp_range is None:
+        from . import cameras
+
+        disp_range = cameras.current().disp_range_a_px
+    if emission and saved is not None:
         return _calibrate_emission(profile, saved, mode, lines, order, manual, allow_exact, fixed)
     n = len(profile)
     names = _ordered([k for k in (lines or list(BALMER)) if k in ALL_LINES])
     norm = normalised(profile)
     msgs: list[str] = []
     manual = {k: float(v) for k, v in (manual or {}).items() if k in names}
-    search = bs.search(profile)
+    search = bs.search(profile, disp_range)
     best = search.best if search.best is not None and not search.ambiguous else None
-    base = fixed if mode == "fixed" and fixed is not None else saved
-    if best is not None:  # the offset moves between nights, the dispersion (grating, camera) does not
-        d_best, d_base = best.dispersion, float(base.dispersion_a(n / 2))
-        if abs(d_best / d_base - 1.0) > DISP_TOL:
-            search.messages.append(f"the Balmer pattern found ({best.describe()}) has a dispersion {d_best:.3f} Å/px, "
-                                   f"{abs(d_best / d_base - 1):.0%} off the saved solution's {d_base:.3f} Å/px")
-            best = None
-    prior = bs.validate_prior(base, profile, search.dips, source=prior_source, found_by=best)
+    no_prior = saved is None and not (mode == "fixed" and fixed is not None)
+    if no_prior:
+        # no prior: the blind solution (or a nominal one in the middle of the range) is only the base for the
+        # shift-only comparison; the prior check says there is none, so an automatic refine becomes a free fit
+        lo, hi = disp_range
+        base = best.solution if best is not None else Solution([390.0, (lo + hi) / 20.0])
+        prior = bs.PriorCheck(False, 0, 0, float("nan"), "No saved solution for this camera yet: blind Balmer search")
+    else:
+        base = fixed if mode == "fixed" and fixed is not None else saved
+        if best is not None:  # the offset moves between nights, the dispersion (grating, camera) does not
+            d_best, d_base = best.dispersion, float(base.dispersion_a(n / 2))
+            if abs(d_best / d_base - 1.0) > DISP_TOL:
+                search.messages.append(f"the Balmer pattern found ({best.describe()}) has a dispersion "
+                                       f"{d_best:.3f} Å/px, {abs(d_best / d_base - 1):.0%} off the saved solution's "
+                                       f"{d_base:.3f} Å/px")
+                best = None
+        prior = bs.validate_prior(base, profile, search.dips, source=prior_source, found_by=best)
     info = {"best": search.best.describe() if search.best else "", "ambiguous": search.ambiguous,
             "second": search.second.describe() if search.second else "", "messages": list(search.messages)}
     cal_prior = {"ok": prior.ok, "message": prior.message, "offset_px": prior.median_offset, "source": prior_source,
@@ -536,7 +552,8 @@ def calibrate(profile: np.ndarray, saved: Solution, mode: str = "refine", lines:
     eff = mode
     if mode == "refine" and not mode_user and "free" in fits:
         if not prior.ok:
-            eff, mode_reason = "free", "Fit freely: the saved solution does not fit this night"
+            eff, mode_reason = "free", ("Fit freely: no saved solution for this camera yet" if no_prior else
+                                        "Fit freely: the saved solution does not fit this night")
         elif fits["free"]["rms"] < 0.5 * fits["shift"]["rms"] and fits["shift"]["rms"] > 0.5:
             fr, sr = fits['free']['rms'], fits['shift']['rms']
             eff, mode_reason = "free", (f"Fit freely: RMS {fr:.2f} Å against {sr:.2f} Å "

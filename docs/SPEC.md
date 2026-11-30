@@ -41,7 +41,7 @@ Ribbon states: green = done, blue = current (selected; neutral), red = missing d
 - `status[stage]`: `valid | stale | missing | error`, input hash, output path, timestamp, one-line summary shown in the ribbon (e.g. `Tilt 0.3° · smile fixed`).
 - `log`: appended text, mirrored to `log.txt`.
 
-`InstrumentProfile` (`%APPDATA%\StarExtractor\instrument_starex_lr.json`): flip flags, last tilt and smile (radius, y0), spectrum row, dispersion polynomial (+ date), FWHM/R, last band rows, default crop and normalisation window, observer/site/equipment strings for export. "Use saved geometry" and "Refine the saved solution (shift only)" are the defaults, because the instrument is fixed.
+`InstrumentProfile` (`%APPDATA%\StarExtractor\instrument_starex_lr.json` for the ASI585MM Pro; one file per camera, see *Camera profiles*): flip flags, last tilt and smile (radius, y0), spectrum row, dispersion polynomial (+ date), FWHM/R, last band rows, default crop and normalisation window, observer/site/equipment strings for export. "Use saved geometry" and "Refine the saved solution (shift only)" are the defaults, because the instrument is fixed.
 
 Master library: the Masters location (`<data root>\Masters\`, Settings › Data locations), masters in `<camera>\<year>\`, one `index.json` at the top: per master kind (bias, dark, flat), exposure, gain, offset, temperature, binning, size, number of frames, date, path (relative), SHA256. A missing index is rebuilt from the FITS headers. Matching: size and binning exact, gain/offset within tolerance, nearest exposure, then nearest temperature, then nearest in time. Darks are stored bias-subtracted when a bias master exists for the same gain/offset/temperature.
 
@@ -231,3 +231,38 @@ says the identifier is unknown ("not found", "incorrect format", "no known catal
   `sesame-cds`, `sesame-cfa`, or a whole site `cds` / `cfa`) fail at once, to watch the fallback.
 - **Tests**: a fake transport and a fake clock only (`tests/test_simbad.py`); conftest makes the real transport
   fail.
+
+## Camera profiles (core/cameras.py, 2026-11-27)
+
+The camera is an app setting (`settings.json` → `"camera": {"id": "asi585mm_pro" | "asi533mm_pro", "axis": {...}}`),
+never a session or plan file; an unknown id is the ASI585MM Pro. A `CameraProfile` holds what the app assumes about
+the sensor: size, pixel, ADC bits and the ×N storage in 16-bit FITS, the gain table (`data/<id>.csv`) and its HCG
+boundary, the blind Balmer search range, the expected dispersion, a fixed dispersion axis (or none), verified or
+not, and its instrument file.
+
+| | ASI585MM Pro (default, verified) | ASI533MM Pro (experimental) |
+|---|---|---|
+| Sensor | 3840 × 2160, 2.9 µm | 3008 × 3008, 3.76 µm |
+| ADC | 12-bit ×16 | 14-bit ×4 |
+| HCG boundary | gain 200 | gain 100 (ZWO manual chart) |
+| Balmer search | 1.0–1.4 Å/px | 1.3–1.9 Å/px (1.571 measured, docs/CAMERA_ASI533MM.md) |
+| Dispersion axis | along X, fixed | Auto / Along X / Along Y |
+| Instrument file | `instrument_starex_lr.json` (unchanged) | `instrument_starex_lr_asi533mm_pro.json`, no seeded solution |
+
+- **Gain and noise** (`core/camera.py`): EGAINSAV and RDNOISE in the header win; otherwise the selected camera's
+  table by GAIN, never interpolated across its HCG boundary.
+- **Orientation** (`core/orientation.py`, `core/fitsio.py`): `detect_dispersion_axis` collapses the frame both ways
+  (band mean of the 50–90 % quantiles of every 8th line, a running-median baseline, robust noise) and looks for a
+  narrow high peak; confident when the peak is ≥ 8 σ and ≥ 3 × the other profile's best. Auto runs it on the first
+  light Acquisition analyses and stores the result (`axis_detection.json`); low confidence reads along X and says
+  so. A raw frame of a camera without a fixed axis whose axis is Y is **transposed on load in `fitsio`, the only
+  place**: the header gets `XYSWAP = T` and swapped NAXIS1/2, every file written from it keeps the card (never turned
+  twice), masters record it and only match lights read the same way. Convention: original row 0 becomes column 0;
+  Geometry's flips act on the turned frame. The originals are never written. The ASI585MM never takes this path.
+- **Sessions** record the camera (`"camera"` in `session.json`, written only when it is not the ASI585MM, so 585
+  session files are unchanged); opening one of another camera shows a notice that offers to switch. Switching in
+  Settings › Equipment asks first and restarts the open session. Select shows a notice when a stack's INSTRUME
+  (normalised) names another known camera than the setting (Use / Keep, remembered for the session), or a neutral
+  line for an unknown camera.
+- **Wavelength without a saved solution**: `calibrate(saved=None)` uses the blind search alone (the camera's range),
+  reports "No saved solution for this camera yet" as the prior and fits freely.

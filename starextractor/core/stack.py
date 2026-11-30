@@ -10,7 +10,7 @@ import numpy as np
 from starextractor import APP_NAME
 
 from .combine import combine_strips
-from .fitsio import STRUCTURAL, Image, open_image, write_float32
+from .fitsio import ORIENT_KEY, STRUCTURAL, Image, open_image, write_float32
 from .frames import FrameInfo
 from .jobs import Ctx
 
@@ -139,6 +139,8 @@ def stack_header(frames: list[FrameInfo], params: StackParams, cal_lines: list[s
     history = [f"{APP_NAME} stack: {params.method} of {len(frames)} frames"
                + (" (aligned)" if params.align else "")]
     history += [f"calibration: {line}" for line in cal_lines] or ["calibration: none"]
+    if f0.h(ORIENT_KEY):  # only a camera without a fixed axis (core/fitsio.py); the export's HISTORY keeps it
+        history.append("orientation: axis Y, frames transposed on load (XYSWAP)")  # one card (< 70)
     history += [f"  {f.path.name}" for f in frames]
     return h, history
 

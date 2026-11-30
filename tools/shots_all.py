@@ -1065,6 +1065,58 @@ class Shooter:
         assert theme.palette == "default"
         win.close()
 
+    def equipment(self) -> None:
+        """Settings › Equipment with each camera, the dispersion axis control, and Select's camera notice (a
+        synthetic ASI533MM stack loaded while the setting is the ASI585MM)."""
+        from dataclasses import replace
+
+        import numpy as np
+        from astropy.io import fits
+
+        from starextractor import synth
+        from starextractor.core import cameras
+        from starextractor.ui.settings_dialog import SettingsDialog
+
+        win = self.window(None)
+        cameras.save_detection({"axis": "x", "ok": True, "confidence": 1.0, "file": "light_0049.fits"},
+                               "asi533mm_pro")
+        for cid, name, what in (
+                ("asi585mm_pro", "37_settings_equipment_585", "Settings › Equipment with the ASI585MM Pro: ✓ Verified, "
+                 "the condensed camera profile, no axis control"),
+                ("asi533mm_pro", "37a_settings_equipment_533", "Settings › Equipment with the ASI533MM Pro: "
+                 "! Experimental, not yet verified, the camera profile (HCG gain 100 to confirm, about 1.56 Å/px), "
+                 "the dispersion axis (Auto) with the Last frame readout")):
+            dlg = SettingsDialog(win.settings, win)
+            dlg.tabs.setCurrentIndex(1)
+            dlg.equipment.camera.setCurrentIndex(dlg.equipment.camera.findData(cid))
+            dlg.resize(780, 660)
+            dlg.show()
+            self.spin(0.3)
+            self.shot(name, what, dlg)
+            if cid == "asi533mm_pro":
+                self.shot("37b_settings_dispersion_axis", "The dispersion axis control (533 only): Auto / Along X / "
+                          "Along Y, the Last frame readout and the hint", dlg.equipment.axis_box)
+            dlg.close()
+        # Select: a 533 stack while the camera setting is the 585
+        c = replace(synth.Cfg533(), size=600, row=300.0)
+        folder = self.root / "Stacks" / "2025-04-27"
+        folder.mkdir(parents=True, exist_ok=True)
+        paths = {}
+        for role, row in (("target", 300.0), ("reference", 320.0)):
+            data = synth.make_533(replace(c, row=row), "x", seed=3).astype(np.float32)
+            h = synth.header_533("LIGHT", c, obj="Snapshot")
+            h["SXNAME"], h["SXNSUB"], h["SXSUBEXP"] = "Snapshot", 12, 8.0
+            paths[role] = folder / f"2025-04-27_Snapshot_{role}_S.fit"
+            fits.PrimaryHDU(data, h).writeto(paths[role], overwrite=True)
+        win.go_to("select")
+        fs = win.files_screen
+        for role, p in paths.items():
+            fs.cards[role].set_file(p)
+        self.spin(0.5)
+        self.shot("37c_select_camera_notice", "Reduce › Select with stacks from an ASI533MM Pro while the camera "
+                  "setting is the ASI585MM Pro: the notice with Use ASI533MM / Keep ASI585MM")
+        win.close()
+
     def pair_shots(self) -> None:
         """Optional (env STAREX_SHOTS_PAIR / STAREX_SHOTS_MASTERS): the AG Dra + HD 145454 pair stacked in
         Acquisition, then picked in Select."""
@@ -1195,6 +1247,62 @@ class Shooter:
                                       "keeps the loaded pair (no error colour)")
 
     # ---- index -------------------------------------------------------------------------------------------
+    # ---- Settings › Updates (no request: each state is set directly) ----------------------------------------------
+    def updates(self) -> None:
+        from starextractor.core import updates as up
+        from starextractor.core.session import Session
+        from starextractor.ui.main_window import MainWindow
+        from starextractor.ui.settings_dialog import SettingsDialog
+        from starextractor.ui.updates import current_version
+
+        win = MainWindow(session=Session(None))
+        win.resize(1280, 820)
+        win.show()
+        self.spin(0.3)
+        cur = up.parse_version(current_version()) or (0, 3, 2)
+        newer = ".".join(map(str, (*cur[:-1], cur[-1] + 1)))
+        notes = up.clean_notes("Example release notes for the screenshot.\n\n- **Markdown** and <b>HTML</b> show "
+                               "as typed: plain text.\n- Links such as [this](https://example.org) are not "
+                               "clickable.\n- The download button opens only the fixed releases page.")
+        from datetime import timedelta
+
+        rel = up.Release(f"v{newer}", up.parse_version(newer), f"Star ExTractor v{newer}", notes,
+                         up.utcnow() - timedelta(days=2))
+        win.settings["update_last_check_utc"] = ""
+        states = [
+            ("38_updates_never_checked", "Settings › Updates: never checked (the weekly check off by default)", None),
+            ("38a_updates_checking", "Settings › Updates: checking (the button disabled)", "checking"),
+            ("38b_updates_up_to_date", "Settings › Updates: you have the latest version",
+             up.evaluate(current_version(), up.Release(f"v{current_version()}", cur, "", "", None))),
+            ("38c_updates_available", "Settings › Updates: a newer version with its notes as plain text, Open "
+                                      "download page, Remind me later, Skip this version",
+             up.evaluate(current_version(), rel)),
+            ("38d_updates_error", "Settings › Updates: GitHub could not be reached",
+             up.evaluate(current_version(), up.FetchError("offline"))),
+        ]
+        for i, (name, what, state) in enumerate(states):
+            if i == 1:
+                win.settings["update_last_check_utc"] = up.to_iso(up.utcnow())
+            dlg = SettingsDialog(win.settings, win, section="updates")
+            sec = dlg.updates
+            if state == "checking":
+                sec.check_btn.setEnabled(False)
+                sec._show(None, checking=True)
+            elif state is not None:
+                sec.show_result(state)
+            dlg.show()
+            self.spin(0.3)
+            dlg.scroll.ensureWidgetVisible(sec, 0, 40)
+            dlg.scroll.verticalScrollBar().setValue(dlg.scroll.verticalScrollBar().maximum())
+            self.shot(name, what, dlg)
+            dlg.reject()
+        win.update_release = rel
+        win._refresh_update_chip()
+        self.spin(0.2)
+        self.shot("38e_update_available_chip", "Top row: the quiet Update available chip before Help me (weekly "
+                                               "check on and a newer version found)", win.topbar)
+        win.close()
+
     def merge_index(self) -> None:
         """--only: replace or add the rows of the shots taken; every other row stays."""
         path = self.out / "INDEX.md"
@@ -1242,7 +1350,7 @@ def run(out: Path, palette: str = "default", filter_out: Path | None = None, onl
     s = Shooter(out, palette, filter_out)
     s.setup(keep=bool(only))
     parts = [s.splash, s.about, s.plan, s.plan_conditions, s.planned_pairs, s.plan_layout, s.dialogs, s.nova,
-             s.rail, s.target_cal, s.donut, s.library, s.pair_shots]
+             s.rail, s.target_cal, s.donut, s.library, s.equipment, s.pair_shots, s.updates]
     if palette == "default":
         parts.append(s.palettes)
     if only:

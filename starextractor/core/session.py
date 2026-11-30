@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .cache import file_fingerprint, stage_key
+from .cameras import DEFAULT_ID as DEFAULT_CAMERA
 from .pipeline import IMAGES, STAGE_IDS
 from .settings import write_json_atomic
 
@@ -83,6 +84,9 @@ class Session:
         self.params: dict[str, dict[str, Any]] = {s: {} for s in STAGE_IDS}
         self.status: dict[str, StageStatus] = {s: StageStatus() for s in STAGE_IDS}
         self.log_lines: list[str] = []
+        # the camera the pair was reduced with (core/cameras.py); the ASI585MM Pro is not written, so its session
+        # files stay as they were before camera profiles (no key = ASI585MM Pro)
+        self.camera_id: str = DEFAULT_CAMERA
         self._log_listeners: list[Callable[[str], None]] = []
         self._status_listeners: list[Callable[[], None]] = []
 
@@ -263,22 +267,29 @@ class Session:
 
     # ---- persistence -----------------------------------------------------------------------
     def to_json(self) -> dict[str, Any]:
-        return {
+        data = {
             "schema": SCHEMA,
             "inputs": self.inputs,
             "calibration": self.calibration,
             "params": self.params,
             "status": {k: v.to_json() for k, v in self.status.items()},
         }
+        if self.camera_id != DEFAULT_CAMERA:
+            data["camera"] = self.camera_id
+        return data
 
     def save(self) -> None:
         if self.folder is not None:
             write_json_atomic(self.folder / SESSION_FILE, self.to_json())
 
     @classmethod
-    def create(cls, folder: Path) -> Session:
+    def create(cls, folder: Path, camera_id: str | None = None) -> Session:
+        """A new session for the selected camera (or `camera_id`)."""
+        from . import cameras
+
         folder.mkdir(parents=True, exist_ok=True)
         s = cls(folder)
+        s.camera_id = cameras.get(camera_id).id if camera_id else cameras.current().id
         s.save()
         return s
 
@@ -286,6 +297,7 @@ class Session:
     def load(cls, folder: Path) -> Session:
         data = json.loads((folder / SESSION_FILE).read_text(encoding="utf-8"))
         s = cls(folder)
+        s.camera_id = str(data.get("camera") or DEFAULT_CAMERA)
         for side in ("target", "reference"):
             s.inputs[side].update(data.get("inputs", {}).get(side, {}))
             cal = data.get("calibration", {}).get(side, {})

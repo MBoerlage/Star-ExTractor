@@ -133,6 +133,8 @@ The LGPL-3.0 and GPL-3.0 texts are included with PySide6 in the build.
 * Kitt Peak atmospheric extinction (`starextractor/data/kpnoextinct.dat`), from IRAF `noao/lib/onedstds`.
 * ZWO ASI585MM Pro gain/read-noise table (`starextractor/data/asi585mm_pro.csv`), from ZWO's published
   specifications.
+* ZWO ASI533MM Pro gain/read-noise table (`starextractor/data/asi533mm_pro.csv`), read from the gain chart in ZWO's
+  ASI533MM/MC Pro manual (2024-06).
 
 ## Data sources of the reference-star list
 

@@ -312,6 +312,7 @@ class FilesScreen(StepScreen):
         lay = self.body_layout
         self.message = label("", wrap=True)  # what Use Acquisition stacks filled, or what Load pair did
         lay.addWidget(self.message)
+        lay.addWidget(self._build_camera_notice())
         lay.addWidget(self._build_offer())
         cards = QHBoxLayout()
         cards.setSpacing(16)
@@ -427,9 +428,89 @@ class FilesScreen(StepScreen):
     def names(self) -> dict[str, str]:
         return {role: c.name.text().strip() for role, c in self.cards.items()}
 
+    # ---- the camera notice: a frame's INSTRUME against Settings › Equipment (never a silent switch) ---------------
+    def _build_camera_notice(self) -> QFrame:
+        box = self.camera_notice = QFrame()
+        row = QHBoxLayout(box)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+        self.camera_notice_text = label("", wrap=True)
+        row.addWidget(self.camera_notice_text, 1)
+        self.camera_use = QPushButton("")
+        self.camera_use.clicked.connect(lambda: self.use_frame_camera())
+        self.camera_keep = QPushButton("")
+        self.camera_keep.clicked.connect(lambda: self.keep_camera())
+        row.addWidget(self.camera_use)
+        row.addWidget(self.camera_keep)
+        box.hide()
+        self._camera_kept: dict[str, set[str]] = {}  # session key → INSTRUME values the user chose to keep
+        self._frame_camera: str = ""
+        return box
+
+    def _session_key(self) -> str:
+        folder = self.host.session.folder
+        return str(folder) if folder is not None else f"unsaved-{id(self.host.session)}"
+
+    def update_camera_notice(self) -> None:
+        """Show what the loaded frames' INSTRUME says against the camera setting (core/cameras.py)."""
+        from starextractor.core import cameras
+
+        if not hasattr(self, "camera_notice"):
+            return
+        cur = cameras.current(self.host.settings)
+        kept = self._camera_kept.get(self._session_key(), set())
+        names = [c.info.instrume for c in self.cards.values() if c.info is not None and c.info.ok and c.info.instrume]
+        self._frame_camera = ""
+        for value in names:
+            named = cameras.match_instrume(value)
+            if named is not None and named.id == cur.id:
+                continue
+            if cameras.norm_instrume(value) in kept:
+                continue
+            if named is not None:
+                self._frame_camera = named.id
+                self.camera_notice_text.setText(
+                    f"This frame says {named.display_name}, but the camera setting is {cur.short_name} Pro. "
+                    "Gain and wavelength estimates may be off.")
+                self.camera_use.setText(f"Use {named.short_name}")
+                self.camera_keep.setText(f"Keep {cur.short_name}")
+                self.camera_use.show()
+                self.camera_keep.show()
+            else:
+                self.camera_notice_text.setText(
+                    f"This frame says {value}, a camera without its own profile here. The {cur.short_name} "
+                    "settings are used.")
+                self.camera_use.hide()
+                self.camera_keep.hide()
+            self._notice_value = cameras.norm_instrume(value)
+            self.camera_notice.show()
+            return
+        self.camera_notice.hide()
+
+    def keep_camera(self) -> None:
+        """Keep the setting for this session (asked again in another session)."""
+        self._camera_kept.setdefault(self._session_key(), set()).add(getattr(self, "_notice_value", ""))
+        self.host.session.log(f"Select: frames from another camera, kept the camera setting "
+                              f"({self.camera_keep.text().removeprefix('Keep ')})")
+        self.update_camera_notice()
+
+    def use_frame_camera(self) -> None:
+        """Switch the camera setting to the one the frame names (the user's choice); the filled boxes stay."""
+        if not self._frame_camera:
+            return
+        files = {role: (str(c.info.path), c.name.text()) if c.info is not None else None
+                 for role, c in self.cards.items()}
+        self.host.use_camera(self._frame_camera, restart=self.host.session.folder is not None
+                             and self.host.session.camera_id != self._frame_camera)
+        for role, f in files.items():
+            if f is not None:
+                self.cards[role].set_file(f[0], f[1])
+        self.update_camera_notice()
+
     def update_checks(self) -> None:
         if not hasattr(self, "check_lines"):
             return
+        self.update_camera_notice()
         t, r = self.cards["target"].info, self.cards["reference"].info
         self._items = pr.checks(t, r, self.names())
         while self.check_lines.count():

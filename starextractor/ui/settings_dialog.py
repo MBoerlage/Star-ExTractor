@@ -1,10 +1,13 @@
-"""Settings dialog: only settings that change what the app does (data locations, SIMBAD server, VSX endpoint).
-Master tolerances live in Acquisition > Pre Processing settings. Observer, site and equipment live on the Export tab."""
+"""Settings dialog: only settings that change what the app does. General: data locations, SIMBAD server, VSX
+endpoint, start-up and, at the bottom, updates. Equipment: the camera and its dispersion axis (ui/equipment.py).
+Master tolerances live in Acquisition > Pre Processing settings. Observer, site and the equipment text for AAVSO
+live on the Export tab."""
 from __future__ import annotations
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -13,7 +16,10 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
+    QScrollArea,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -33,13 +39,29 @@ def _muted(text: str) -> QLabel:
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, settings: Settings, parent: QWidget | None = None) -> None:
+    def __init__(self, settings: Settings, parent: QWidget | None = None, section: str = "") -> None:
         super().__init__(parent)
         self.setWindowTitle("Settings")
         self.setMinimumWidth(720)
         self.settings = settings
-        lay = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setSpacing(12)
+        self.tabs = QTabWidget()
+        outer.addWidget(self.tabs)
+        self.body = QWidget()  # the General tab; scrolls when the screen is too low for it
+        lay = QVBoxLayout(self.body)
+        lay.setContentsMargins(0, 0, 8, 0)
         lay.setSpacing(12)
+        self.scroll = QScrollArea()
+        self.scroll.setWidget(self.body)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.tabs.addTab(self.scroll, "General")
+        from .equipment import EquipmentTab
+
+        self.equipment = EquipmentTab(settings, self)
+        self.tabs.addTab(self.equipment, "Equipment")
         form = QFormLayout()
         form.setSpacing(10)
 
@@ -93,24 +115,48 @@ class SettingsDialog(QDialog):
                                "Takes effect at the next start; --no-splash also turns it off for one start."))
         lay.addLayout(form)
 
+        from .updates import UpdatesSection
+
+        self.updates_title = QLabel("Updates")
+        self.updates_title.setStyleSheet("font-size: 15px; font-weight: 600;")
+        lay.addWidget(self.updates_title)
+        self.updates = UpdatesSection(settings, self)
+        lay.addWidget(self.updates)
+        lay.addStretch(1)
+
         self.error = QLabel("")
         self.error.setProperty("role", "warn")
         self.error.setWordWrap(True)
-        lay.addWidget(self.error)
+        outer.addWidget(self.error)
         folder = QPushButton("Open settings folder")
         folder.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(app_dir()))))
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         bottom = QHBoxLayout()
         bottom.addWidget(folder)
         bottom.addStretch(1)
         bottom.addWidget(buttons)
-        lay.addLayout(bottom)
+        outer.addLayout(bottom)
+
+        self.section = section
 
     def showEvent(self, e) -> None:
         super().showEvent(e)
-        self.adjustSize()  # the styled buttons are taller than the size estimated before the style applied
+        self.fit_to_screen()  # the styled buttons are taller than the size estimated before the style applied
+        if self.section == "updates":  # opened from the Update available chip
+            self.tabs.setCurrentWidget(self.scroll)
+            self.scroll.ensureWidgetVisible(self.updates, 0, 40)
+            self.updates.check_btn.setFocus()
+
+    def fit_to_screen(self) -> None:
+        """As tall as the tallest tab, at most 90 % of the screen (General scrolls)."""
+        screen = self.screen() or QApplication.primaryScreen()
+        avail = screen.availableGeometry().height() if screen else 900
+        chrome = self.height() - self.scroll.viewport().height()
+        content = max(self.body.sizeHint().height(), self.equipment.sizeHint().height())
+        want = content + max(chrome, 120)
+        self.resize(max(self.width(), self.minimumWidth()), min(want, int(avail * 0.9)))
 
     def _clear_simbad(self) -> None:
         from starextractor.core.simbad import CACHE_FILE
@@ -133,12 +179,38 @@ class SettingsDialog(QDialog):
             "celebrate_saves": self.celebrate.isChecked(),
             "simbad": {**(self.settings["simbad"] or {}), "server": self.simbad_server.currentData()},
             "ui": {**(self.settings["ui"] or {}), "splash": self.splash.isChecked()},  # keeps the palette
+            **self.equipment.values(),
+            **self.updates.values(),
         }
+
+    def camera_changed(self) -> bool:
+        from starextractor.core import cameras
+
+        return self.equipment.camera_id() != cameras.current_id(self.settings)
+
+    def confirm_camera(self) -> bool:
+        """Switching camera restarts the open session: ask first (never under a half-finished reduction)."""
+        from starextractor.core import cameras
+
+        new, old = self.equipment.profile(), cameras.current(self.settings)
+        box = QMessageBox(QMessageBox.Icon.Question, "Change camera",
+                          f"Change the camera from {old.short_name} to {new.short_name}?",
+                          QMessageBox.StandardButton.NoButton, self)
+        box.setInformativeText("This restarts the open session: the pair you are working on is closed, and you "
+                               "can open it again from the pair menu. Each camera keeps its own geometry and "
+                               "wavelength solution.")
+        change = box.addButton(f"Use {new.short_name}", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+        self.last_confirm = box
+        box.exec()
+        return box.clickedButton() is change
 
     def accept(self) -> None:
         v = self.values()
         if isinstance(v, str):
             self.error.setText(v)
+            return
+        if self.camera_changed() and not self.confirm_camera():
             return
         self.settings.data.update(v)
         self.settings.save()

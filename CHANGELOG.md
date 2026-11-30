@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.4.0 (2026-11-30): ASI533MM Pro (experimental) and Check for updates
+
+**Check for updates (opt-in)**
+- Settings › General › Updates (at the bottom of the tab) shows your version and, when you press **Check for
+  updates**, asks GitHub whether a newer release exists. It never downloads or installs anything: **Open download
+  page** opens the releases page in your browser. The release notes show as plain text. **Check automatically once a week** is off by default; when on, a
+  quiet **Update available** chip appears in the top row. **Remind me later** and **Skip this version** quiet the
+  automatic check. GitHub sees only your IP address (`docs/UPDATES.md`).
+
+**Cameras**
+- ZWO ASI533MM Pro support (experimental, not yet verified on real 533 frames with a Star'Ex): Settings ›
+  **Equipment** chooses the camera and shows its profile (sensor, ADC, gain and noise source, HCG boundary, expected
+  dispersion). The ASI585MM Pro stays the default and works exactly as before.
+- Each camera has its own gain/read-noise table (ASI533MM: ZWO's published chart, HCG at gain 100) and its own
+  instrument file (geometry and wavelength solution); switching never overwrites the other and restarts the open
+  session. The 533 starts without a saved wavelength solution: Wavelength begins with the blind Balmer search
+  (1.3–1.9 Å/px; 1.571 Å/px measured on sample frames).
+- **Dispersion axis** setting for a square sensor: Auto (finds the spectrum's stripe on the first light), Along X or
+  Along Y. A frame whose spectrum runs along Y is turned on load; the files are never changed.
+- **Camera notices**: Select says when a frame's INSTRUME names another camera than the setting (Use / Keep);
+  opening a pair reduced with another camera offers to switch. Nothing switches silently.
+- Settings: the dialog has General and Equipment tabs (General scrolls on a low screen), and OK is now **Save**.
+
+**Fixes**
+- Wavelength no longer stops with an error when the sky-line search loses all its lines while refining a match.
+
 ## 0.3.2 (2026-11-25): SIMBAD lookups survive a dead server
 
 **SIMBAD lookups**

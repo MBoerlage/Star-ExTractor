@@ -22,7 +22,7 @@ import numpy as np
 from starextractor import APP_NAME
 
 from .combine import combine_strips
-from .fitsio import STRUCTURAL, open_image, read_image, write_float32
+from .fitsio import ORIENT_KEY, STRUCTURAL, open_image, read_image, write_float32
 from .frames import BIAS, DARK, FLAT, FrameInfo
 from .jobs import Ctx
 from .settings import write_json_atomic
@@ -50,6 +50,13 @@ class Master:
     enabled: bool = True
     method: str = "median"
     sha256: str = ""  # of the master file; filled when it is written, or the first time it is used
+    xyswap: bool = False  # made from frames read transposed (dispersion axis Y, core/fitsio.py); not saved when False
+
+    def to_json(self) -> dict[str, Any]:
+        d = asdict(self)
+        if not self.xyswap:
+            d.pop("xyswap")  # index.json stays as before camera profiles for every frame read as stored
+        return d
 
     @classmethod
     def from_json(cls, d: dict[str, Any]) -> Master:
@@ -88,7 +95,7 @@ class MasterLibrary:
             self.rebuild_index()
 
     def save(self) -> None:
-        write_json_atomic(self.index_path, {"schema": 1, "masters": [asdict(m) for m in self.masters]})
+        write_json_atomic(self.index_path, {"schema": 1, "masters": [m.to_json() for m in self.masters]})
 
     def rebuild_index(self) -> int:
         """Scan the Masters folder for master FITS files (float32 with IMAGETYP dark/bias/flat) and list them.
@@ -186,6 +193,7 @@ def _master_from(f: FrameInfo, kind: str, path: str) -> Master:
         temp=f.temp, size=f.size or (0, 0), binning=f.binning, nframes=int(f.h("NCOMBINE", 1) or 1),
         date=(f.start.date().isoformat() if f.start else ""), created=time.strftime("%Y-%m-%d"),
         path=path, bias_subtracted=bool(f.h("BIASSUB", "bias subtracted" in hist)),
+        xyswap=bool(f.h(ORIENT_KEY, False)),
     )
 
 
@@ -222,9 +230,9 @@ def _within(a: float | None, b: float | None, rel: float) -> bool:
 
 def find_bias_for(lib: MasterLibrary, size: tuple[int, int], binning: tuple[int, int],
                   gain: float | None, offset: float | None, temp: float | None,
-                  tol: Tolerances) -> Master | None:
+                  tol: Tolerances, xyswap: bool = False) -> Master | None:
     """Bias with exactly the same gain/offset (and temperature within tolerance)."""
-    cands = [b for b in lib.by_kind(BIAS) if b.size == size and b.binning == binning
+    cands = [b for b in lib.by_kind(BIAS) if b.size == size and b.binning == binning and b.xyswap == xyswap
              and b.gain == gain and b.offset == offset
              and (b.temp is None or temp is None or abs(b.temp - temp) <= tol.temp_c)]
     return max(cands, key=lambda b: (b.nframes, b.created), default=None)
@@ -248,7 +256,8 @@ def build_master(frames: list[FrameInfo], kind: str, lib: MasterLibrary, ctx: Ct
 
     bias = None
     if kind in (DARK, FLAT) and subtract_bias:
-        bias = find_bias_for(lib, (w, h), f0.binning, f0.gain, f0.offset, temp, tol)
+        bias = find_bias_for(lib, (w, h), f0.binning, f0.gain, f0.offset, temp, tol,
+                             bool(imgs[0].header.get(ORIENT_KEY, False)))
     bias_arr = lib.data(bias) if bias is not None else None
     n = len(imgs)
 
@@ -288,6 +297,7 @@ def build_master(frames: list[FrameInfo], kind: str, lib: MasterLibrary, ctx: Ct
         size=(w, h), binning=f0.binning, nframes=n,
         date=(f0.start.date().isoformat() if f0.start else ""), created=time.strftime("%Y-%m-%d"),
         path=rel.as_posix(), bias_subtracted=bias is not None, method=method, sha256=file_sha256(out),
+        xyswap=bool(imgs[0].header.get(ORIENT_KEY, False)),
     )
     lib.add(m)
     return m
@@ -311,6 +321,7 @@ class LightSettings:
     size: tuple[int, int]
     binning: tuple[int, int] = (1, 1)
     date: str = ""  # YYYY-MM-DD of the first light: among equal matches the master nearest in time wins
+    xyswap: bool = False  # read transposed (core/fitsio.py): only masters read the same way fit
 
     @classmethod
     def from_frames(cls, frames: list[FrameInfo]) -> LightSettings | None:
@@ -321,7 +332,7 @@ class LightSettings:
         start = min((f.start for f in ok if f.start), default=None)
         return cls(ok[0].exptime or 0.0, ok[0].gain, ok[0].offset,
                    sum(temps) / len(temps) if temps else None, ok[0].size, ok[0].binning,
-                   start.date().isoformat() if start else "")
+                   start.date().isoformat() if start else "", bool(ok[0].h(ORIENT_KEY, False)))
 
 
 def days_apart(a: str, b: str) -> float:
@@ -395,7 +406,7 @@ def pick_calibration(light: LightSettings, lib: MasterLibrary, tol: Tolerances |
     plan = CalPlan()
 
     def fits_geom(m: Master) -> bool:
-        return m.size == light.size and m.binning == light.binning
+        return m.size == light.size and m.binning == light.binning and m.xyswap == light.xyswap
 
     def cam_ok(m: Master) -> bool:
         return not tol.enabled or camera_matches(m, light.gain, light.offset, tol)

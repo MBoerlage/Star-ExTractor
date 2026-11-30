@@ -157,6 +157,13 @@ def export_avspec(target_r: Path, work: Path) -> str:
     return f"{path.name}, {len(checks)} checks, no errors"
 
 
+def update_check() -> str:
+    """core/updates.py imports in the frozen build; its offline parts work. No request is made."""
+    from .core import updates
+
+    return updates.selftest()
+
+
 def run(keep: Path | None = None) -> int:
     t0 = time.perf_counter()
     work = Path(tempfile.mkdtemp(prefix="starex_selftest_"))
@@ -166,6 +173,7 @@ def run(keep: Path | None = None) -> int:
 
     print(f"{APP_NAME} {__version__} self-test ({'frozen' if getattr(sys, 'frozen', False) else 'source'})")
     rep.check("bundled data", bundled_data)
+    rep.check("update check", update_check)
     target_r = reduce_example(work, rep)
     if target_r is None:
         rep.failed += 1

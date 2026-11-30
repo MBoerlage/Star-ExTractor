@@ -40,3 +40,6 @@ CLAUDE.md
 *.png.bak
 Silver Chrome Cosmic Splash.png
 Prism casting a horizontal stellar spectrum.png
+
+# real ASI533MM sample frames (553 MB); tests use the small crops in tests/fixtures/asi533/
+docs/ASI533MM/

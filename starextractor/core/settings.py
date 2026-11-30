@@ -25,6 +25,7 @@ DEFAULTS: dict[str, Any] = {
     "unit": "A",
     "tolerances": {"gain_rel": 0.20, "offset_rel": 0.50, "temp_c": 3.0, "enabled": True},
     "last_folder": "",
+    "camera": {"id": "asi585mm_pro"},  # core/cameras.py; also "axis": {camera id: "auto" | "x" | "y"}
     "simbad": {"server": "auto"},  # auto | cds | cfa (core/simbad.py); debug_unreachable: ["cds"] fails a server
     "vsx_api_url": "",  # VSX URL template with {name}; empty = core.vsx.DEFAULT_URL (docs/FORMATS.md)
     "window": {},  # saved window geometry
@@ -39,6 +40,11 @@ DEFAULTS: dict[str, Any] = {
         "folder": "", "interval_s": 2.0, "process_existing": False, "linearity_frac": 0.8,
         "safety_frac": 0.95, "snr_target": 100.0, "snr_sigma": 2.0,
     },
+    # Settings › Updates (core/updates.py, docs/UPDATES.md): off unless the user turns the weekly check on
+    "update_auto": False,
+    "update_last_check_utc": "",  # ISO UTC of the last check, manual or automatic
+    "update_skipped_version": "",  # Skip this version (automatic checks only)
+    "update_remind_after_utc": "",  # Remind me later: automatic checks stay quiet until then
 }
 MAX_RECENT = 10
 

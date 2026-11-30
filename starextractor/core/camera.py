@@ -1,8 +1,9 @@
-"""Camera conversion gain and read noise for SNR estimates (ZWO ASI585MM Pro). No Qt.
+"""Camera conversion gain and read noise for SNR estimates. No Qt.
 
 The frame header wins (SharpCap writes EGAINSAV = e-/ADU at the saved 16-bit depth, and RDNOISE in e-).
-Otherwise the bundled table (data/asi585mm_pro.csv) is used by GAIN, interpolating only between points on the
-same side of the HCG boundary at gain 200 (read noise drops from ~4 e- to ~1 e- there).
+Otherwise the bundled table of the selected camera (core/cameras.py; data/asi585mm_pro.csv for the ASI585MM Pro)
+is used by GAIN, interpolating only between points on the same side of that camera's HCG boundary (ASI585MM: gain
+200, read noise drops from ~4 e- to ~1 e- there; ASI533MM: gain 100).
 """
 from __future__ import annotations
 
@@ -11,20 +12,29 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-HCG_GAIN = 200.0
-_TABLE = Path(__file__).resolve().parent.parent / "data" / "asi585mm_pro.csv"
+from . import cameras
+
+HCG_GAIN = 200.0  # the ASI585MM Pro (cameras.ASI585MM_PRO.hcg_gain); kept for older callers
+_TABLE = cameras.ASI585MM_PRO.table_path
 
 
-@lru_cache(maxsize=1)
-def table() -> list[tuple[float, float, float]]:
-    with open(_TABLE, encoding="utf-8") as fh:
+@lru_cache(maxsize=4)
+def _read_table(path: Path) -> list[tuple[float, float, float]]:
+    with open(path, encoding="utf-8") as fh:
         rows = csv.DictReader(line for line in fh if not line.startswith("#"))
         return sorted((float(r["gain"]), float(r["e_per_adu_16bit"]), float(r["read_noise_e"])) for r in rows)
 
 
-def from_table(gain: float) -> tuple[float, float]:
-    """(e-/16-bit ADU, read noise e-) at `gain`, never interpolated across the HCG boundary."""
-    side = [p for p in table() if (p[0] >= HCG_GAIN) == (gain >= HCG_GAIN)]
+def table(profile: cameras.CameraProfile | None = None) -> list[tuple[float, float, float]]:
+    """(gain, e-/16-bit ADU, read noise e-) rows of the camera's table (default: the selected camera)."""
+    return _read_table((profile or cameras.current()).table_path)
+
+
+def from_table(gain: float, profile: cameras.CameraProfile | None = None) -> tuple[float, float]:
+    """(e-/16-bit ADU, read noise e-) at `gain`, never interpolated across the camera's HCG boundary."""
+    prof = profile or cameras.current()
+    hcg = prof.hcg_gain if prof.hcg_gain is not None else float("inf")
+    side = [p for p in table(prof) if (p[0] >= hcg) == (gain >= hcg)]
     below = [p for p in side if p[0] <= gain]
     above = [p for p in side if p[0] >= gain]
     if not below or not above:  # outside this side's range: nearest point on the same side
@@ -37,7 +47,7 @@ def from_table(gain: float) -> tuple[float, float]:
     return a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])
 
 
-def gain_and_noise(header: dict[str, Any]) -> tuple[float, float, str]:
+def gain_and_noise(header: dict[str, Any], profile: cameras.CameraProfile | None = None) -> tuple[float, float, str]:
     """(G e-/16-bit ADU, R e-, source 'header' | 'table')."""
     g, r = header.get("EGAINSAV"), header.get("RDNOISE")
     try:
@@ -46,10 +56,20 @@ def gain_and_noise(header: dict[str, Any]) -> tuple[float, float, str]:
     except (TypeError, ValueError):
         pass
     gain = float(header.get("GAIN") or 0)
-    G, R = from_table(gain)
+    G, R = from_table(gain, profile)
     if g is not None:
         try:
             G = float(g) if float(g) > 0 else G
         except (TypeError, ValueError):
             pass
     return G, R, "table"
+
+
+def to_16bit(native_adu: float, profile: cameras.CameraProfile | None = None) -> float:
+    """A native ADC value as stored in the 16-bit FITS (×16 for 12-bit, ×4 for 14-bit)."""
+    return native_adu * (profile or cameras.current()).adu_scale_to_16bit
+
+
+def e_per_adu_16bit(e_per_native_adu: float, profile: cameras.CameraProfile | None = None) -> float:
+    """ZWO's e-/ADU (native ADC) as e- per stored 16-bit ADU."""
+    return e_per_native_adu / (profile or cameras.current()).adu_scale_to_16bit

@@ -171,6 +171,8 @@ def identify(peaks: list[Peak], initial: Solution, n_px: int, lines: list[Line] 
             continue
         # refine with the matched lines (weighted LS for s, k), then re-match once
         for _ in range(2):
+            if len(m) < 2:  # the re-match lost the lines (np.average of nothing crashed here before)
+                break
             pp = np.array([pred[j] - x0 for _i, j, _r in m])
             xx = np.array([peaks[i].x - pred[j] for i, j, _r in m])
             w = np.array([lines[j].weight for _i, j, _r in m])
