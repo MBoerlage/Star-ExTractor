@@ -294,3 +294,17 @@ def test_masters_match_only_lights_read_the_same_way(tmp_path: Path) -> None:
     m.xyswap = False
     lib.save()
     assert "xyswap" not in json.loads(lib.index_path.read_text(encoding="utf-8"))["masters"][0]  # 585: as before
+
+
+def test_camera_switch_seen_even_with_the_same_file_time(monkeypatch) -> None:
+    """CI: two saves within one clock tick give settings.json the same mtime and size (the ids have equal length)."""
+    import os
+
+    from starextractor.core import cameras
+
+    set_camera("asi533mm_pro")
+    assert cameras.current_id() == "asi533mm_pro"
+    st = (app_dir() / "settings.json").stat()
+    set_camera("asi585mm_pro")
+    os.utime(app_dir() / "settings.json", ns=(st.st_atime_ns, st.st_mtime_ns))  # the same time as before
+    assert cameras.current_id() == "asi585mm_pro"

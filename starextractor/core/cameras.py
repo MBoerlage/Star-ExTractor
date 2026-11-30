@@ -85,8 +85,14 @@ def get(camera_id: str | None) -> CameraProfile:
     return REGISTRY.get(str(camera_id or ""), REGISTRY[DEFAULT_ID])
 
 
-# ---- the app setting (read from settings.json, cached on the file's modification time) ----------------------------
+# ---- the app setting (read from settings.json, cached on the file's identity, modification time and size) ----------
 _cache: dict[str, Any] = {"key": None, "data": {}}
+
+
+def forget() -> None:
+    """Settings.save() calls this: two saves within one clock tick can leave the same mtime and size (asi533mm_pro
+    and asi585mm_pro have the same length), so the cache must not rely on the file alone."""
+    _cache.update(key=None, data={})
 
 
 def _settings_file() -> Path:
@@ -99,7 +105,7 @@ def _camera_settings() -> dict[str, Any]:
     p = _settings_file()
     try:
         st = p.stat()
-        key = (str(p), st.st_mtime_ns, st.st_size)
+        key = (str(p), st.st_ino, st.st_mtime_ns, st.st_size)  # an atomic save is a new file: a new st_ino
     except OSError:
         return {}
     if _cache["key"] != key:

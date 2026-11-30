@@ -35,7 +35,9 @@ jobs:
       - name: Release notes from the tag message
         shell: pwsh
         run: |
-          git tag -l --format='%(contents)' "${{ github.ref_name }}" | Out-File -Encoding utf8 notes.md
+          # actions/checkout leaves a lightweight tag (its contents would be the commit message): fetch the annotated one
+          git fetch --force origin "refs/tags/${{ github.ref_name }}:refs/tags/${{ github.ref_name }}"
+          git tag -l --format='%(contents:body)' "${{ github.ref_name }}" | Out-File -Encoding utf8 notes.md
           if (-not (Get-Content notes.md -Raw).Trim()) { "Star ExTractor ${{ github.ref_name }}" | Out-File -Encoding utf8 notes.md }
       - name: Create the GitHub Release
         shell: pwsh

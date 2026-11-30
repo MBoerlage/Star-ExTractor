@@ -136,3 +136,6 @@ class Settings:
 
     def save(self) -> None:
         write_json_atomic(self.path, self.data)
+        from . import cameras  # its cached camera setting is read from this file
+
+        cameras.forget()
